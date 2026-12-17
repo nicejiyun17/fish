@@ -201,12 +201,83 @@
         return sum % 10;
       }
 
-      // URL 파라미터 파싱 (파라미터 없으면 데모 판 자동 표시)
-      const params = new URLSearchParams(window.location.search);
-      const isDemo = !params.get('p') || !params.get('b');
+      function parseCompactCards(str) {
+        const clean = String(str || '').trim().toUpperCase();
+        if (clean.length < 4 || clean.length > 6 || clean.length % 2 !== 0) return null;
+        const out = [];
+        for (let i = 0; i < clean.length; i += 2) {
+          out.push(parseCardToken(clean.slice(i, i + 2)));
+        }
+        return out;
+      }
 
-      const pCards = parseCardsParam(params.get('p'), ['AS', '8H']);
-      const bCards = parseCardsParam(params.get('b'), ['KC', '6D', 'JH']);
+      function fromUtf8Hex(hex) {
+        if (!hex || !/^[0-9a-fA-F]+$/.test(hex) || hex.length % 2 !== 0) return '';
+        let pct = '';
+        for (let i = 0; i < hex.length; i += 2) {
+          pct += '%' + hex.slice(i, i + 2);
+        }
+        try {
+          return decodeURIComponent(pct);
+        } catch (e) {
+          return '';
+        }
+      }
+
+      function formatTimeParam(raw) {
+        const s = String(raw || '');
+        if (/^\d{6}$/.test(s)) {
+          return s.slice(0, 2) + ':' + s.slice(2, 4) + ':' + s.slice(4, 6);
+        }
+        return s || getNowTimeStr();
+      }
+
+      // URL 파라미터 파싱 (?d= 단일 포맷 우선, 기존 ?p=&b= 호환)
+      const params = new URLSearchParams(window.location.search);
+      const compact = params.get('d');
+      let hasValidData = false;
+      let parsedP = null;
+      let parsedB = null;
+      let rawSide = 'P';
+      let betGold = 0;
+      let userGold = 0;
+      let userName = '플레이어';
+      let timeStr = getNowTimeStr();
+      let histParam = '';
+      let totalParam = 0;
+
+      if (compact) {
+        const parts = compact.split('-');
+        if (parts.length >= 2) {
+          parsedP = parseCompactCards(parts[0]);
+          parsedB = parseCompactCards(parts[1]);
+          if (parsedP && parsedB) {
+            hasValidData = true;
+            rawSide = (parts[2] || 'P').toUpperCase();
+            betGold = Math.max(0, parseInt(parts[3] || '0', 10) || 0);
+            userGold = Math.max(0, parseInt(parts[4] || '0', 10) || 0);
+            histParam = parts[5] || '';
+            totalParam = parseInt(parts[6] || '0', 10) || 0;
+            timeStr = formatTimeParam(parts[7]);
+            userName = fromUtf8Hex(parts[8] || '') || '플레이어';
+          }
+        }
+      } else if (params.get('p') && params.get('b')) {
+        parsedP = parseCardsParam(params.get('p'), ['AS', '8H']);
+        parsedB = parseCardsParam(params.get('b'), ['KC', '6D', 'JH']);
+        hasValidData = true;
+        rawSide = (params.get('s') || 'P').toUpperCase();
+        betGold = Math.max(0, parseInt(params.get('bet') || '0', 10) || 0);
+        userGold = Math.max(0, parseInt(params.get('g') || '0', 10) || 0);
+        userName = params.get('u') || '플레이어';
+        timeStr = params.get('t') || getNowTimeStr();
+        histParam = params.get('h') || '';
+        totalParam = parseInt(params.get('n') || '0', 10) || 0;
+      }
+
+      const isDemo = !hasValidData && params.get('demo') === '1';
+      const pCards = hasValidData ? parsedP : ['AS', '8H'].map(parseCardToken);
+      const bCards = hasValidData ? parsedB : ['KC', '6D', 'JH'].map(parseCardToken);
       const pScore = calcScore(pCards);
       const bScore = calcScore(bCards);
 
@@ -226,13 +297,13 @@
         bannerEng = 'BANKER WIN';
       }
 
-      const rawSide = (params.get('s') || 'P').toUpperCase();
       const betSide = rawSide === 'B' ? 'BANKER' : (rawSide === 'T' ? 'TIE' : 'PLAYER');
       const sideKorMap = { PLAYER: '플레이어', BANKER: '뱅커', TIE: '타이' };
-      const betGold = Math.max(0, parseInt(params.get('bet') || (isDemo ? '50000' : '0'), 10) || 0);
-      const userGold = Math.max(0, parseInt(params.get('g') || (isDemo ? '2835000' : '0'), 10) || 0);
-      const userName = params.get('u') || (isDemo ? '지윤(미리보기)' : '플레이어');
-      const timeStr = params.get('t') || getNowTimeStr();
+      if (isDemo) {
+        betGold = 50000;
+        userGold = 2835000;
+        userName = '지윤(미리보기)';
+      }
 
       let outcomeShort = 'PUSH (0G)';
       let outcomeClass = 'profit-push';
@@ -255,13 +326,12 @@
       }
 
       const demoHist = 'PPBBPBTPBPBBBPPTBBPBPBBPPBTBPBPBPPBB';
-      let fullSeq = (params.get('h') || (isDemo ? demoHist + wCode : wCode)).toUpperCase().replace(/[^PBT]/g, '');
+      let fullSeq = (histParam || (isDemo ? demoHist + wCode : wCode)).toUpperCase().replace(/[^PBT]/g, '');
       if (fullSeq.length === 0) fullSeq = wCode;
       if (fullSeq.length > 60) fullSeq = fullSeq.slice(fullSeq.length - 60);
       const prevSeq = fullSeq.length > 1 ? fullSeq.slice(0, fullSeq.length - 1) : '';
 
-      const rawTotal = parseInt(params.get('n') || '0', 10);
-      const fullTotal = Math.max(isNaN(rawTotal) ? 0 : rawTotal, fullSeq.length);
+      const fullTotal = Math.max(totalParam, fullSeq.length);
       const prevTotal = Math.max(0, fullTotal - 1);
 
       // 빅 로드 (6행) 격자 계산
@@ -553,11 +623,13 @@
       }
 
       replayBtn.addEventListener('click', function () {
+        if (!hasValidData && !isDemo) return;
         resetAnim(0);
         playNoise(0.14, 0.08, 1200);
       });
 
       skipBtn.addEventListener('click', function () {
+        if (!hasValidData && !isDemo) return;
         resetAnim(T_DEAL_END + 0.5);
         playResultSound();
       });
@@ -595,6 +667,39 @@
       }
 
       function render(t) {
+        if (!hasValidData && !isDemo) {
+          ctx.fillStyle = '#1b0b0d';
+          ctx.fillRect(0, 0, LW, LH);
+          roundRectPath(40, 40, LW - 80, LH - 80, 20);
+          ctx.fillStyle = '#3b0e13';
+          ctx.fill();
+          ctx.strokeStyle = '#d4af37';
+          ctx.lineWidth = 3;
+          ctx.stroke();
+
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillStyle = '#fde047';
+          ctx.font = '800 30px sans-serif';
+          ctx.fillText('전달된 경기 데이터가 없습니다', LW / 2, LH / 2 - 28);
+          ctx.fillStyle = '#f8fafc';
+          ctx.font = '600 18px sans-serif';
+          ctx.fillText('카톡의 파란색 링크 전체가 눌렸는지 확인해주세요', LW / 2, LH / 2 + 18);
+          ctx.fillStyle = '#94a3b8';
+          ctx.font = '500 14px sans-serif';
+          ctx.fillText('수신된 값: ' + (window.location.search || '(없음)'), LW / 2, LH / 2 + 58);
+
+          if (lastUiPhase !== 'ERR') {
+            lastUiPhase = 'ERR';
+            statusBadge.className = 'badge badge-wait';
+            statusBadge.textContent = '링크 확인 필요';
+            scoreText.textContent = '전달된 데이터가 없거나 링크가 잘렸습니다';
+            profitText.textContent = '';
+            profitText.className = '';
+          }
+          return;
+        }
+
         const isResult = t >= T_DEAL_END;
         const activeSeq = isResult ? fullSeq : prevSeq;
         const activeTotal = isResult ? fullTotal : prevTotal;
@@ -612,7 +717,6 @@
         ctx.fillRect(0, 0, 86, 366);
         ctx.fillRect(LW - 86, 0, 86, 366);
 
-        // 은은한 조명 아치
         const spot = ctx.createRadialGradient(480, 120, 40, 480, 180, 480);
         spot.addColorStop(0, 'rgba(255, 214, 150, 0.14)');
         spot.addColorStop(1, 'rgba(0, 0, 0, 0)');
@@ -654,7 +758,6 @@
         ctx.lineWidth = 1.5;
         ctx.stroke();
 
-        // 중앙 구분선(은은한 골드)
         ctx.strokeStyle = 'rgba(212, 175, 55, 0.25)';
         ctx.lineWidth = 1.5;
         ctx.beginPath();
@@ -662,7 +765,6 @@
         ctx.lineTo(480, 290);
         ctx.stroke();
 
-        // 테이블 문구 PLAYER / BANKER
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.font = '800 28px serif';
@@ -782,7 +884,6 @@
             ctx.restore();
           }
 
-          // 셔플 진행 게이지 바
           const prog = Math.min(1, t / T_SHUFFLE);
           roundRectPath(320, 304, 320, 14, 7);
           ctx.fillStyle = 'rgba(12, 12, 18, 0.78)';
@@ -809,7 +910,6 @@
           pShown = pSum % 10;
           bShown = bSum % 10;
 
-          // 상단 중앙 라운드 상태
           roundRectPath(340, 68, 280, 32, 16);
           ctx.fillStyle = 'rgba(10, 12, 18, 0.9)';
           ctx.fill();
@@ -827,7 +927,6 @@
             ctx.fillText('DEALING CARDS...', 480, 84);
           }
 
-          // 좌/우 점수 배지
           roundRectPath(204, 114, 152, 32, 16);
           ctx.fillStyle = '#1d4ed8';
           ctx.fill();
@@ -839,7 +938,6 @@
           ctx.fillText('PLAYER  ' + pShown, pCenterX, 130);
           ctx.fillText('BANKER  ' + bShown, bCenterX, 130);
 
-          // 승자 영역 글로우 하이라이트
           if (isResult) {
             const alpha = 0.52 + 0.38 * Math.sin(resTime * 6.5);
             ctx.save();
@@ -858,7 +956,6 @@
             ctx.restore();
           }
 
-          // 카드 슬라이드 & 3D 플립
           for (let k = 0; k < dealOrder.length; k++) {
             const item = dealOrder[k];
             const lt = dealT - k * DEAL_STEP;
@@ -906,7 +1003,6 @@
             ctx.restore();
           }
 
-          // 결과 배너 팝업
           if (isResult) {
             if (!resultSoundPlayed) {
               resultSoundPlayed = true;
