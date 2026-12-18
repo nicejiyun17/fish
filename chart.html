@@ -1,0 +1,417 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>지윤 거래소 · 실시간 차트</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+  body {
+    min-height: 100vh;
+    background: #0b1020;
+    color: #e2e8f0;
+    font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+    padding: 16px 12px 36px;
+  }
+  .wrap { max-width: 680px; margin: 0 auto; }
+  .top { display: flex; justify-content: space-between; align-items: flex-end; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
+  .title { font-size: 21px; font-weight: 800; color: #f8fafc; letter-spacing: -0.4px; }
+  .meta { font-size: 12px; color: #94a3b8; }
+  .ticker-bar {
+    background: rgba(59,130,246,0.12); border: 1px solid rgba(59,130,246,0.28);
+    border-radius: 10px; padding: 8px 12px; font-size: 12px; color: #bfdbfe;
+    margin-bottom: 12px;
+  }
+  .tabs {
+    display: flex; gap: 6px; overflow-x: auto; padding-bottom: 6px; margin-bottom: 10px;
+    scrollbar-width: none;
+  }
+  .tabs::-webkit-scrollbar { display: none; }
+  .tab {
+    flex: 0 0 auto; border: 1px solid #1e293b; background: #111827; color: #94a3b8;
+    border-radius: 10px; padding: 7px 11px; font-size: 12px; font-weight: 700; cursor: pointer;
+    white-space: nowrap;
+  }
+  .tab.active { background: #2563eb; border-color: #3b82f6; color: #fff; }
+  .tab.coin.active { background: #d97706; border-color: #f59e0b; color: #fff; }
+
+  .card {
+    background: #111827; border: 1px solid #1f2937; border-radius: 16px;
+    padding: 14px; margin-bottom: 14px;
+    box-shadow: 0 10px 28px rgba(0,0,0,0.35);
+  }
+  .asset-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 10px; gap: 8px; }
+  .asset-name { font-size: 18px; font-weight: 800; color: #fff; }
+  .asset-type { font-size: 11px; color: #94a3b8; font-weight: 600; margin-left: 4px; }
+  .price-box { text-align: right; }
+  .cur-price { font-size: 22px; font-weight: 800; }
+  .cur-chg { font-size: 12px; font-weight: 700; }
+  .up { color: #f87171; }   /* 한국 증시: 상승 빨강 */
+  .dn { color: #60a5fa; }   /* 한국 증시: 하락 파랑 */
+  .eq { color: #94a3b8; }
+
+  .chart-wrap { position: relative; width: 100%; height: 220px; }
+  canvas#mainChart { width: 100%; height: 100%; display: block; touch-action: none; }
+  .tooltip {
+    position: absolute; top: 6px; left: 8px; background: rgba(15,23,42,0.92);
+    border: 1px solid #334155; border-radius: 8px; padding: 4px 8px; font-size: 11px;
+    color: #f8fafc; pointer-events: none; display: none;
+  }
+
+  .kpi-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 10px; }
+  .kpi { background: #0b1020; border: 1px solid #1e293b; border-radius: 10px; padding: 7px 8px; text-align: center; }
+  .kpi .k { font-size: 10px; color: #64748b; }
+  .kpi .v { font-size: 12px; font-weight: 800; color: #e2e8f0; margin-top: 2px; }
+
+  .grid-title { font-size: 13px; font-weight: 800; color: #cbd5e1; margin: 4px 0 8px; }
+  .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+  @media (min-width: 560px) { .grid { grid-template-columns: repeat(3, 1fr); } }
+  .mini {
+    background: #111827; border: 1px solid #1f2937; border-radius: 12px; padding: 10px;
+    cursor: pointer; transition: border-color 0.2s, transform 0.12s;
+  }
+  .mini:active { transform: scale(0.98); }
+  .mini.selected { border-color: #60a5fa; background: #172033; }
+  .mini-top { display: flex; justify-content: space-between; font-size: 12px; font-weight: 700; color: #f1f5f9; }
+  .mini-p { font-size: 15px; font-weight: 800; margin-top: 4px; }
+  .mini-chg { font-size: 11px; font-weight: 700; margin-bottom: 4px; }
+  .mini canvas { width: 100%; height: 34px; display: block; }
+  .empty { text-align: center; padding: 36px 16px; color: #cbd5e1; line-height: 1.7; font-size: 14px; }
+  .empty code { color: #fde047; background: rgba(255,255,255,0.08); padding: 2px 7px; border-radius: 6px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <div class="title">📈 지윤 주식·코인 거래소</div>
+    <div class="meta" id="meta">시세 로딩 중...</div>
+  </div>
+  <div class="ticker-bar" id="eventBar">이슈 정보를 불러오는 중입니다.</div>
+
+  <div id="mainArea">
+    <div class="tabs" id="tabs"></div>
+    <div class="card">
+      <div class="asset-head">
+        <div>
+          <span class="asset-name" id="aName">-</span>
+          <span class="asset-type" id="aTicker"></span>
+        </div>
+        <div class="price-box">
+          <div class="cur-price" id="aPrice">-</div>
+          <div class="cur-chg" id="aChg">-</div>
+        </div>
+      </div>
+      <div class="chart-wrap">
+        <canvas id="mainChart"></canvas>
+        <div class="tooltip" id="tip"></div>
+      </div>
+      <div class="kpi-row">
+        <div class="kpi"><div class="k">구간 최저</div><div class="v" id="kMin">-</div></div>
+        <div class="kpi"><div class="k">구간 평균</div><div class="v" id="kAvg">-</div></div>
+        <div class="kpi"><div class="k">구간 최고</div><div class="v" id="kMax">-</div></div>
+        <div class="kpi"><div class="k">구간 등락</div><div class="v" id="kTot">-</div></div>
+      </div>
+    </div>
+    <div class="grid-title">전 종목 요약 (터치해서 확대)</div>
+    <div class="grid" id="grid"></div>
+  </div>
+</div>
+
+<script>
+(function() {
+  var ASSETS = [
+    { id: 'S1', type: 'STOCK', name: '지윤전자',   ticker: 'JYEC', base: 10000 },
+    { id: 'S2', type: 'STOCK', name: '태평양해운', ticker: 'PASH', base: 15000 },
+    { id: 'S3', type: 'STOCK', name: '바다바이오', ticker: 'BDBI', base: 8000 },
+    { id: 'S4', type: 'STOCK', name: '강태공수산', ticker: 'KTGF', base: 5000 },
+    { id: 'S5', type: 'STOCK', name: '현우엔터',   ticker: 'HWEN', base: 12000 },
+    { id: 'C1', type: 'COIN',  name: '비트피쉬',   ticker: 'BTC',  base: 50000 },
+    { id: 'C2', type: 'COIN',  name: '이더샤크',   ticker: 'ETH',  base: 25000 },
+    { id: 'C3', type: 'COIN',  name: '솔라나새우', ticker: 'SOL',  base: 6000 },
+    { id: 'C4', type: 'COIN',  name: '도지멸치',   ticker: 'DOGE', base: 1000 }
+  ];
+
+  var EVENTS = [
+    '특이 이슈 없음 (일반 장세 변동)',
+    '[증시 속보] 대규모 수출 계약 호재로 급등!',
+    '[증시 속보] 실적 어닝 서프라이즈 발표!',
+    '[증시 속보] 원자재 가격 상승 우려로 하락',
+    '[증시 속보] 어닝 쇼크로 투자심리 위축',
+    '[코인 속보] 고래 대량 매수 포착! 불장 진입',
+    '[코인 속보] ETF 유입 기대감으로 급등!',
+    '[코인 속보] 규제 이슈 부각으로 패닉셀 발생',
+    '[코인 속보] 대규모 롱 청산 빔 출현!'
+  ];
+
+  function comma(n) {
+    return String(Math.round(Number(n) || 0)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  }
+  function fmtTime(t) {
+    t = String(t || '');
+    return t.length === 6 ? (t.slice(0,2) + ':' + t.slice(2,4) + ':' + t.slice(4,6)) : '';
+  }
+
+  var params = new URLSearchParams(window.location.search);
+  var raw = params.get('d');
+  var histories = null;
+  var focusId = 'S1';
+  var tickCount = 0;
+  var timeStr = '';
+  var evIdx = 0;
+
+  if (raw) {
+    var parts = raw.split('-');
+    if (parts.length >= 5) {
+      focusId = parts[0] === 'ALL' ? 'S1' : parts[0];
+      tickCount = parseInt(parts[1], 10) || 0;
+      timeStr = fmtTime(parts[2] || '');
+      if (parts[3] && parts[3].charAt(0) === 'E') evIdx = parseInt(parts[3].slice(1), 10) || 0;
+      var chunks = parts[4].split('_');
+      if (chunks.length >= ASSETS.length) {
+        histories = {};
+        for (var i = 0; i < ASSETS.length; i++) {
+          var vals = chunks[i].split('.').map(function(x) {
+            var v = parseInt(x, 36);
+            return isNaN(v) ? ASSETS[i].base : v;
+          }).filter(function(v) { return v > 0; });
+          histories[ASSETS[i].id] = vals.length > 0 ? vals : [ASSETS[i].base];
+        }
+      }
+    }
+  }
+
+  if (!histories) {
+    document.getElementById('meta').textContent = '시세 링크 대기 중';
+    document.getElementById('eventBar').textContent = '채팅방에서 차트 명령어를 실행해 주세요.';
+    document.getElementById('mainArea').innerHTML =
+      '<div class="card"><div class="empty">카카오톡 채팅방에서<br><code>..차트</code> 또는 <code>..차트 비트피쉬</code><br>명령어로 생성된 링크로 열어 주세요.</div></div>';
+    return;
+  }
+
+  document.getElementById('meta').textContent = '#' + tickCount + '회차' + (timeStr ? ' · ' + timeStr + ' KST' : '');
+  document.getElementById('eventBar').textContent = '📢 ' + (EVENTS[evIdx] || EVENTS[0]);
+
+  var selectedIdx = 0;
+  for (var i = 0; i < ASSETS.length; i++) {
+    if (ASSETS[i].id === focusId) { selectedIdx = i; break; }
+  }
+
+  function clsOf(diff) { return diff > 0 ? 'up' : (diff < 0 ? 'dn' : 'eq'); }
+  function colorOf(diff) { return diff > 0 ? '#f87171' : (diff < 0 ? '#60a5fa' : '#94a3b8'); }
+
+  function drawLine(cv, arr, color, showGrid, hoverIdx) {
+    var dpr = window.devicePixelRatio || 1;
+    var rect = cv.getBoundingClientRect();
+    var w = Math.max(10, rect.width);
+    var h = Math.max(10, rect.height);
+    cv.width = Math.round(w * dpr);
+    cv.height = Math.round(h * dpr);
+    var ctx = cv.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+
+    var minV = arr[0], maxV = arr[0];
+    for (var i = 1; i < arr.length; i++) {
+      if (arr[i] < minV) minV = arr[i];
+      if (arr[i] > maxV) maxV = arr[i];
+    }
+    if (minV === maxV) { minV *= 0.96; maxV *= 1.04; }
+    var padX = showGrid ? 10 : 2;
+    var padT = showGrid ? 18 : 4;
+    var padB = showGrid ? 20 : 4;
+    var plotW = w - padX * 2;
+    var plotH = h - padT - padB;
+
+    if (showGrid) {
+      ctx.strokeStyle = 'rgba(148,163,184,0.14)';
+      ctx.lineWidth = 1;
+      for (var g = 0; g <= 3; g++) {
+        var gy = padT + (plotH * g) / 3;
+        ctx.beginPath();
+        ctx.moveTo(padX, gy);
+        ctx.lineTo(w - padX, gy);
+        ctx.stroke();
+        var lbl = comma(maxV - ((maxV - minV) * g) / 3);
+        ctx.fillStyle = '#64748b';
+        ctx.font = '10px sans-serif';
+        ctx.fillText(lbl, padX + 2, gy - 3);
+      }
+    }
+
+    var pts = [];
+    for (var i = 0; i < arr.length; i++) {
+      var x = arr.length === 1 ? padX + plotW / 2 : padX + (plotW * i) / (arr.length - 1);
+      var y = padT + plotH - ((arr[i] - minV) / (maxV - minV)) * plotH;
+      pts.push({ x: x, y: y, v: arr[i] });
+    }
+
+    // Fill area
+    var grad = ctx.createLinearGradient(0, padT, 0, h - padB);
+    grad.addColorStop(0, color === '#f87171' ? 'rgba(248,113,113,0.32)' : (color === '#60a5fa' ? 'rgba(96,165,250,0.32)' : 'rgba(148,163,184,0.2)'));
+    grad.addColorStop(1, 'rgba(17,24,39,0.0)');
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x, h - padB);
+    for (var i = 0; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+    ctx.lineTo(pts[pts.length - 1].x, h - padB);
+    ctx.closePath();
+    ctx.fillStyle = grad;
+    ctx.fill();
+
+    // Stroke line
+    ctx.beginPath();
+    for (var i = 0; i < pts.length; i++) {
+      if (i === 0) ctx.moveTo(pts[i].x, pts[i].y);
+      else ctx.lineTo(pts[i].x, pts[i].y);
+    }
+    ctx.strokeStyle = color;
+    ctx.lineWidth = showGrid ? 2.5 : 1.8;
+    ctx.lineJoin = 'round';
+    ctx.stroke();
+
+    // Points
+    if (showGrid) {
+      for (var i = 0; i < pts.length; i++) {
+        ctx.beginPath();
+        ctx.arc(pts[i].x, pts[i].y, i === hoverIdx ? 5 : (i === pts.length - 1 ? 4 : 2.3), 0, Math.PI * 2);
+        ctx.fillStyle = i === hoverIdx ? '#fde047' : color;
+        ctx.fill();
+      }
+      if (hoverIdx >= 0 && hoverIdx < pts.length) {
+        ctx.strokeStyle = 'rgba(253,224,71,0.45)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(pts[hoverIdx].x, padT);
+        ctx.lineTo(pts[hoverIdx].x, h - padB);
+        ctx.stroke();
+      }
+    }
+    return pts;
+  }
+
+  var curPts = [];
+  var mainCanvas = document.getElementById('mainChart');
+  var tipEl = document.getElementById('tip');
+
+  function renderSelected(hoverIdx) {
+    var a = ASSETS[selectedIdx];
+    var arr = histories[a.id];
+    var cur = arr[arr.length - 1];
+    var prev = arr.length >= 2 ? arr[arr.length - 2] : cur;
+    var first = arr[0];
+    var diff = cur - prev;
+    var pct = prev > 0 ? ((diff / prev) * 100).toFixed(1) : '0.0';
+    var totDiff = cur - first;
+    var totPct = first > 0 ? ((totDiff / first) * 100).toFixed(1) : '0.0';
+
+    var minV = arr[0], maxV = arr[0], sum = 0;
+    for (var i = 0; i < arr.length; i++) {
+      if (arr[i] < minV) minV = arr[i];
+      if (arr[i] > maxV) maxV = arr[i];
+      sum += arr[i];
+    }
+
+    document.getElementById('aName').textContent = a.name;
+    document.getElementById('aTicker').textContent = a.ticker + ' · ' + (a.type === 'COIN' ? '코인' : '주식');
+    var pEl = document.getElementById('aPrice');
+    pEl.textContent = comma(cur) + 'G';
+    pEl.className = 'cur-price ' + clsOf(diff);
+    var cEl = document.getElementById('aChg');
+    cEl.textContent = (diff > 0 ? '▲ +' : (diff < 0 ? '▼ ' : '▬ ')) + comma(diff) + ' (' + (diff > 0 ? '+' : '') + pct + '%)';
+    cEl.className = 'cur-chg ' + clsOf(diff);
+
+    document.getElementById('kMin').textContent = comma(minV) + 'G';
+    document.getElementById('kAvg').textContent = comma(sum / arr.length) + 'G';
+    document.getElementById('kMax').textContent = comma(maxV) + 'G';
+    var kt = document.getElementById('kTot');
+    kt.textContent = (totDiff > 0 ? '+' : '') + totPct + '%';
+    kt.className = 'v ' + clsOf(totDiff);
+
+    curPts = drawLine(mainCanvas, arr, colorOf(totDiff), true, hoverIdx);
+
+    var tabBtns = document.querySelectorAll('.tab');
+    for (var i = 0; i < tabBtns.length; i++) {
+      var cls = 'tab' + (ASSETS[i].type === 'COIN' ? ' coin' : '') + (i === selectedIdx ? ' active' : '');
+      tabBtns[i].className = cls;
+    }
+    var minis = document.querySelectorAll('.mini');
+    for (var i = 0; i < minis.length; i++) {
+      minis[i].className = 'mini' + (i === selectedIdx ? ' selected' : '');
+    }
+  }
+
+  // Build tabs & overview grid
+  var tabsEl = document.getElementById('tabs');
+  var gridEl = document.getElementById('grid');
+  var miniCanvases = [];
+
+  for (var i = 0; i < ASSETS.length; i++) {
+    (function(idx) {
+      var a = ASSETS[idx];
+      var arr = histories[a.id];
+      var cur = arr[arr.length - 1];
+      var prev = arr.length >= 2 ? arr[arr.length - 2] : cur;
+      var first = arr[0];
+      var diff = cur - prev;
+      var pct = prev > 0 ? ((diff / prev) * 100).toFixed(1) : '0.0';
+
+      var tb = document.createElement('button');
+      tb.className = 'tab' + (a.type === 'COIN' ? ' coin' : '');
+      tb.textContent = a.name;
+      tb.addEventListener('click', function() {
+        selectedIdx = idx;
+        tipEl.style.display = 'none';
+        renderSelected(-1);
+      });
+      tabsEl.appendChild(tb);
+
+      var card = document.createElement('div');
+      card.className = 'mini';
+      card.innerHTML =
+        '<div class="mini-top"><span>' + a.name + '</span><span>' + a.ticker + '</span></div>' +
+        '<div class="mini-p ' + clsOf(diff) + '">' + comma(cur) + 'G</div>' +
+        '<div class="mini-chg ' + clsOf(diff) + '">' + (diff > 0 ? '▲+' : (diff < 0 ? '▼' : '▬')) + pct + '%</div>' +
+        '<canvas></canvas>';
+      card.addEventListener('click', function() {
+        selectedIdx = idx;
+        tipEl.style.display = 'none';
+        renderSelected(-1);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      });
+      gridEl.appendChild(card);
+      miniCanvases.push({ cv: card.querySelector('canvas'), arr: arr, col: colorOf(cur - first) });
+    })(i);
+  }
+
+  function handlePointer(clientX) {
+    var rect = mainCanvas.getBoundingClientRect();
+    var x = clientX - rect.left;
+    if (!curPts || curPts.length === 0) return;
+    var best = 0, bestD = 1e9;
+    for (var i = 0; i < curPts.length; i++) {
+      var d = Math.abs(curPts[i].x - x);
+      if (d < bestD) { bestD = d; best = i; }
+    }
+    var arr = histories[ASSETS[selectedIdx].id];
+    var val = arr[best];
+    tipEl.style.display = 'block';
+    tipEl.textContent = (arr.length - best === 1 ? '현재' : '-' + (arr.length - 1 - best) + '틱') + ' : ' + comma(val) + 'G';
+    renderSelected(best);
+  }
+
+  mainCanvas.addEventListener('mousemove', function(e) { handlePointer(e.clientX); });
+  mainCanvas.addEventListener('touchstart', function(e) { if (e.touches[0]) handlePointer(e.touches[0].clientX); }, { passive: true });
+  mainCanvas.addEventListener('touchmove', function(e) { if (e.touches[0]) handlePointer(e.touches[0].clientX); }, { passive: true });
+  mainCanvas.addEventListener('mouseleave', function() { tipEl.style.display = 'none'; renderSelected(-1); });
+
+  function redrawAll() {
+    renderSelected(-1);
+    for (var i = 0; i < miniCanvases.length; i++) {
+      drawLine(miniCanvases[i].cv, miniCanvases[i].arr, miniCanvases[i].col, false, -1);
+    }
+  }
+  window.addEventListener('resize', redrawAll);
+  redrawAll();
+})();
+</script>
+</body>
+</html>
